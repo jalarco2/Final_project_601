@@ -1,0 +1,800 @@
+---
+title: "Final_Code"
+format: html
+editor: visual
+---
+
+## Questions
+
+1.  How often do members of the U.S. House vote against the majority opinion in their own district?
+
+2.  Is this gap concentrated among particular parties, issues (such as immigration, health care, or spending), or kinds of districts (urban vs. rural, safe vs. competitive)?
+
+3.  Are members from competitive districts more responsive to their voters than members from safe seats?
+
+### Libraries
+
+```{r}
+library(tidyverse)
+library(httr2)
+library(htmlwidgets)
+library(plotly)
+library(leaflet)
+library(tigris)
+library(ggplot2)
+library(haven)
+library(xml2)
+options(tigris_use_cache = TRUE)
+
+dir.create("maps",    showWarnings = FALSE)
+dir.create("figures", showWarnings = FALSE)
+```
+
+### CES data
+
+```{r}
+ces_2011   <- haven::read_dta("FINAL_DATA/CCES11_Common_OUTPUT.dta")
+CES_2016   <- haven::read_dta("FINAL_DATA/CCES16_Common_OUTPUT_Feb2018_VV.dta")
+CES_2021   <- haven::read_dta("FINAL_DATA/CCES21_Common_OUTPUT.dta")
+CCES_06_25 <- haven::read_dta("FINAL_DATA/cumulative_2006-2025.dta")
+CES_14     <- haven::read_dta("FINAL_DATA/CCES14_Common_Content_Validated.dta")
+CES_18     <- haven::read_dta("FINAL_DATA/CCES18_Common_OUTPUT_vv_topost.dta")
+CES_22     <- haven::read_dta("FINAL_DATA/CCES22_Common_OUTPUT_vv_topost.dta")
+```
+
+### Bills asked about on the CES
+
+Each CES roll-call question matched to the House roll call it asks about.
+
+```{r}
+CES_06_21 <- tribble(
+  ~year, ~var,        ~bill,                             ~issue,       ~cong, ~vote_year, ~rollnumber,
+  2011, "CC341A",    "ARRA (stimulus) conf. report",     "spending",    111, 2009,  70,
+  2011, "CC341B",    "CHIP reauthorization",             "health",      111, 2009,  50,
+  2011, "CC341C",    "American Clean Energy & Security", "environment", 111, 2009, 477,
+  2011, "CC341D",    "Affordable Care Act",              "health",      111, 2010, 165,
+  2011, "CC341E",    "DADT repeal amendment (NDAA)",     "social",      111, 2010, 317,
+  2011, "CC341F",    "DADT repeal final",                "social",      111, 2010, 638,
+  2011, "CC341G",    "Stem Cell Research Enhancement",   "health",      110, 2007,  20,
+  2011, "CC341H",    "TARP (EESA)",                      "spending",    110, 2008, 681,
+  2016, "CC16_351C", "USA Freedom Act",                  "security",    114, 2015, 224,
+  2016, "CC16_351D", "Trade Adjustment Assistance",      "trade",       114, 2015, 361,
+  2016, "CC16_351E", "Every Student Succeeds Act",       "education",   114, 2015, 665,
+  2016, "CC16_351F", "FAST Act (highways)",              "spending",    114, 2015, 673,
+  2016, "CC16_351G", "Iran nuclear agreement",           "foreign",     114, 2015, 493,
+  2016, "CC16_351H", "MACRA",                            "health",      114, 2015, 144,
+  2016, "CC16_351I", "Repeal ACA (reconciliation)",      "health",      114, 2016,   6,
+  2021, "CC21_350a", "Jan. 6 Commission",                "democracy",   117, 2021, 154,
+  2021, "CC21_350b", "American Rescue Plan",             "spending",    117, 2021,  72,
+  2021, "CC21_350c", "George Floyd Justice in Policing", "crime",       117, 2021,  60,
+  2021, "CC21_350d", "PRO Act",                          "labor",       117, 2021,  70,
+  2021, "CC21_350e", "For the People Act (H.R.1)",       "democracy",   117, 2021,  62,
+  2021, "CC21_350f", "Equality Act",                     "social",      117, 2021,  39,
+  2021, "CC21_350g", "Paycheck Fairness Act",            "labor",       117, 2021, 107,
+  2021, "CC21_350i", "Infrastructure (IIJA)",            "spending",    117, 2021, 369
+)
+
+xw_new <- tribble(
+  ~year, ~var,            ~bill,                                       ~issue,        ~cong, ~vote_year, ~rollnumber,
+  2014, "CC14_331_1",    "Farm bill (Agricultural Act)",                "agriculture",  113, 2014,  31,
+  2014, "CC14_331_2",    "NSA phone records (Amash amdt.)",             "security",     113, 2013, 412,
+  2018, "CC18_322c_new", "Cut legal immigration (Goodlatte bill)",      "immigration",  115, 2018, 282,
+  2018, "CC18_322d_new", "DACA + border wall compromise",               "immigration",  115, 2018, 297,
+  2018, "CC18_322c",     "Sanctuary city funding cutoff",               "immigration",  115, 2017, 342,
+  2018, "CC18_322f",     "Kate's Law (re-entry penalties)",             "immigration",  115, 2017, 344,
+  2018, "CC18_326",      "Tax Cuts and Jobs Act",                       "taxes",        115, 2017, 699,
+  2018, "CC18_327e",     "American Health Care Act (ACA repeal)",       "health",       115, 2017, 256,
+  2018, "CC18_328d",     "Russia sanctions review (CAATSA)",            "foreign",      115, 2017, 413,
+  2018, "CC18_328e",     "North Korea sanctions",                       "foreign",      115, 2017, 249,
+  2018, "CC18_416",      "Bank deregulation (S.2155)",                  "economy",      115, 2018, 216,
+  2022, "CC22_350a",     "American Rescue Plan (2022 survey)",          "spending",     117, 2021,  72,
+  2022, "CC22_350b",     "Infrastructure (IIJA) (2022 survey)",         "spending",     117, 2021, 369,
+  2022, "CC22_350c",     "Build Back Better",                           "spending",     117, 2021, 385,
+  2022, "CC22_350d",     "Women's Health Protection Act",               "abortion",     117, 2022, 360,
+  2022, "CC22_350e",     "CHIPS and Science Act",                       "economy",      117, 2022, 404,
+  2022, "CC22_350h",     "Inflation Reduction Act",                     "spending",     117, 2022, 420
+)
+
+xw <- bind_rows(CES_06_21, xw_new) |> 
+  distinct(year, var, .keep_all = TRUE)
+
+```
+
+Check each roll call's official description against the bill label (and that "support" on the CES question means a Yea vote).
+
+```{r}
+check_vote <- function(vote_year, rollnumber, bill) {
+  doc <- read_xml(sprintf("https://clerk.house.gov/evs/%d/roll%03d.xml", vote_year, rollnumber))
+  Sys.sleep(0.5)
+  tibble(my_label   = bill,
+         vote_year  = vote_year,
+         rollnumber = rollnumber,
+         clerk_bill = xml_text(xml_find_first(doc, ".//legis-num")),
+         question   = xml_text(xml_find_first(doc, ".//vote-question")),
+         clerk_desc = xml_text(xml_find_first(doc, ".//vote-desc")),
+         date       = xml_text(xml_find_first(doc, ".//action-date")))
+}
+
+checks <- xw |> distinct(vote_year, rollnumber, .keep_all = TRUE) |>
+  select(vote_year, rollnumber, bill) |> pmap(check_vote) |> list_rbind()
+write_csv(checks, "roll_call_checks.csv")
+```
+
+### District opinion
+
+```{r}
+make_long <- function(df, yr, id_var) {
+  vars <- xw$var[xw$year == yr]
+  df |>
+    select(case_id = all_of(id_var), all_of(vars)) |>
+    mutate(across(all_of(vars), \(x) as.character(as_factor(x)))) |>
+    pivot_longer(-case_id, names_to = "var", values_to = "resp") |>
+    mutate(year = yr,
+           support = case_when(
+             str_detect(resp, regex("^(support|for)",     ignore_case = TRUE)) ~ 1,
+             str_detect(resp, regex("^(oppose|against)",  ignore_case = TRUE)) ~ 0)) |>
+    filter(!is.na(support))
+}
+
+# state, district, party ID, and weight for every survey year
+ces_geo <- CCES_06_25 |>
+  filter(year %in% c(2011, 2014, 2016, 2018, 2021, 2022)) |>
+  select(year, case_id, st, cd, pid3, weight_cumulative) |>
+  mutate(st   = as.character(as_factor(st)),
+         cd   = as.character(as_factor(cd)),
+         pid3 = as.character(as_factor(pid3))) |>
+  zap_labels() |>
+  mutate(case_id = as.numeric(case_id),
+         st = case_when(nchar(st) == 2              ~ st,
+                        st %in% state.name           ~ state.abb[match(st, state.name)],
+                        st == "District of Columbia" ~ "DC",
+                        TRUE                         ~ st))
+
+long <- bind_rows(
+  make_long(ces_2011, 2011, "V101"),
+  make_long(CES_14,   2014, "V101"),
+  make_long(CES_2016, 2016, "V101"),
+  make_long(CES_18,   2018, "caseid"),
+  make_long(CES_2021, 2021, "caseid"),
+  make_long(CES_22,   2022, "caseid")
+) |>
+  mutate(case_id = as.numeric(case_id)) |>
+  inner_join(ces_geo, by = c("year", "case_id"))
+
+count(long, year)  # every year should have rows
+
+district_opinion <- long |>
+  group_by(year, var, st, cd) |>
+  summarise(n       = n(),
+            n_eff   = sum(weight_cumulative)^2 / sum(weight_cumulative^2),
+            support = weighted.mean(support, weight_cumulative, na.rm = TRUE),
+            .groups = "drop") |>
+  mutate(se    = sqrt(support * (1 - support) / n_eff),
+         lower = support - 1.96 * se,
+         upper = support + 1.96 * se)
+```
+
+### Members' votes
+
+```{r}
+get_clerk_vote <- function(vote_year, rollnumber) {
+  url <- sprintf("https://clerk.house.gov/evs/%d/roll%03d.xml", vote_year, rollnumber)
+  doc <- read_xml(url)
+  rv  <- xml_find_all(doc, ".//recorded-vote")
+  Sys.sleep(0.5)                                # be polite to the server
+  tibble(
+    bioguide_id = xml_attr(xml_find_first(rv, "legislator"), "name-id"),
+    party_clerk = xml_attr(xml_find_first(rv, "legislator"), "party"),
+    state       = xml_attr(xml_find_first(rv, "legislator"), "state"),
+    vote        = xml_text(xml_find_first(rv, "vote")),
+    vote_year   = vote_year,
+    rollnumber  = rollnumber
+  )
+}
+
+get_members <- function(cong) {
+  out <- list(); offset <- 0
+  repeat {                                                    # pagination
+    resp <- request("https://api.congress.gov/v3/member/congress") |>
+      req_url_path_append(cong) |>
+      req_url_query(api_key = Sys.getenv("CONGRESS_API_KEY"),
+                    format = "json", limit = 250, offset = offset,
+                    currentMember = "false") |>
+      req_retry(max_tries = 5) |>                             # handles rate-limit errors
+      req_perform() |>
+      resp_body_json()
+    page <- resp$members
+    if (length(page) == 0) break
+    out <- c(out, page)
+    offset <- offset + 250
+    Sys.sleep(0.3)
+  }
+  map(out, \(m) tibble(bioguide_id = m$bioguideId,
+                       name        = m$name,
+                       party       = m$partyName,
+                       state_name  = m$state,
+                       district    = m$district %||% NA)) |>
+    list_rbind() |>
+    mutate(cong = cong)
+}
+
+# 1. votes for all 38 roll calls
+clerk_votes <- xw |>
+  distinct(vote_year, rollnumber) |>
+  pmap(\(vote_year, rollnumber) get_clerk_vote(vote_year, rollnumber)) |>
+  list_rbind() |>
+  filter(vote %in% c("Yea", "Aye", "Nay", "No")) |>          # drops Present / Not Voting
+  mutate(vote_yea = as.integer(vote %in% c("Yea", "Aye")))
+
+# 2. members for every Congress in the crosswalk
+members <- map(unique(xw$cong), get_members) |> list_rbind()
+
+# 3. attach bills and members to votes
+member_votes <- clerk_votes |>
+  inner_join(select(xw, year, var, bill, cong, vote_year, rollnumber, issue),
+             by = c("vote_year", "rollnumber"), relationship = "many-to-many") |>
+  left_join(members, by = c("cong", "bioguide_id"))
+```
+
+### Compare votes to the district
+
+```{r}
+votes_vs_district <- district_opinion |>
+  mutate(district = as.numeric(str_extract(cd, "\\d+$"))) |>
+  inner_join(member_votes |>
+               mutate(district = as.numeric(district),
+                      district = if_else(is.na(district) | district == 0, 1, district)),
+             by = c("year", "var", "st" = "state", "district")) |>
+  mutate(district_majority_yea = support > 0.5,
+         against_district      = vote_yea != district_majority_yea,
+         clear_majority        = lower > 0.5 | upper < 0.5,
+         # ARP and IIJA were asked about in both 2021 and 2022
+         repeat_item           = year == 2022 & var %in% c("CC22_350a", "CC22_350b"))
+
+count(votes_vs_district, year)
+```
+
+## Q1: How often?
+
+```{r}
+votes_vs_district |> summarise(all_votes           = mean(against_district),
+                               clear_majority_only = mean(against_district[clear_majority]),
+                               no_repeat_items     = mean(against_district[!repeat_item]))
+
+votes_vs_district |> group_by(year)  |> summarise(share_against = mean(against_district), n = n())
+votes_vs_district |> group_by(party) |> summarise(share_against = mean(against_district), n = n())
+votes_vs_district |> group_by(issue) |> summarise(share_against = mean(against_district), n = n())
+```
+
+Plot settings. `save_plot()` saves every figure as an SVG and a 300-dpi PNG.
+
+```{r}
+party_cols <- c("Democratic" = "#2E6FBA", "Republican" = "#C8413B")
+theme_set(theme_minimal(base_size = 12) + theme(panel.grid.minor = element_blank()))
+pct <- function(x) paste0(round(x * 100), "%")
+
+save_plot <- function(plot, name, width = 9, height = 5.5) {
+  ggsave(file.path("figures", paste0(name, ".pdf")), plot, width = width, height = height)
+  ggsave(file.path("figures", paste0(name, ".png")), plot, width = width, height = height, dpi = 300, bg = "white")
+} 
+
+plot_df <- votes_vs_district |> filter(party %in% c("Democratic", "Republican"))
+```
+
+```{r}
+by_year <- votes_vs_district |>
+  group_by(year) |>
+  summarise(share = mean(against_district), n = n()) |>
+  mutate(highlight = share %in% range(share))
+overall <- mean(votes_vs_district$against_district)
+
+p_year <- ggplot(by_year, aes(factor(year), share, fill = highlight)) +
+  geom_col(width = 0.6) +
+  geom_hline(yintercept = overall, linetype = "dashed", color = "grey50") +
+  annotate("text", x = 0.5, y = overall, hjust = 0, vjust = -0.5,
+           label = paste("All votes", pct(overall)), color = "grey40") +
+  geom_text(aes(label = scales::percent(share, accuracy = 0.1)), vjust = -0.5) +
+  scale_fill_manual(values = c(`TRUE` = "#2E6FBA", `FALSE` = "grey75"), guide = "none") +
+  scale_y_continuous(labels = pct, limits = c(0, 0.6)) +
+  labs(title = "Votes against the district ranged from 27% to 52% by survey year",
+       x = NULL, y = NULL)
+
+p_year
+save_plot(p_year, "fig_by_year")
+```
+
+```{r}
+binned <- plot_df |>
+  mutate(support_bin = cut(support, breaks = seq(0, 1, by = 0.1), include.lowest = TRUE),
+         bin_mid     = (as.numeric(support_bin) - 0.5) / 10) |>
+  group_by(party, support_bin, bin_mid) |>
+  summarise(share_yes = mean(vote_yea), n = n(), .groups = "drop") |> 
+  filter(n >= 10)                                   # drop bins too small to trust
+
+p1 <- ggplot(binned, aes(bin_mid, share_yes, color = party, group = party)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dotted", color = "grey60") +   # perfect responsiveness
+  geom_line(linewidth = 1) +
+  geom_point(aes(size = n)) +
+  scale_x_continuous(labels = pct, limits = c(0, 1)) +
+  scale_y_continuous(labels = pct, limits = c(0, 1)) +
+  scale_size_area(max_size = 6, guide = "none") +
+  scale_color_manual(values = party_cols) +
+  labs(title = "Share of members voting yes, by how much their district supports the bill",
+       x = "Estimated district support for the bill",
+       y = "Members voting yes", color = NULL)
+
+p1
+
+```
+
+Votes against the district by party and year (bar chart in place of the year-by-year maps).
+
+```{r}
+trend <- plot_df |>
+  group_by(year, party) |>
+  summarise(share = mean(against_district), n = n(), .groups = "drop") |>
+  mutate(se = sqrt(share * (1 - share) / n))
+
+p2 <- ggplot(trend, aes(factor(year), share, fill = party)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+  geom_errorbar(aes(ymin = pmax(share - 1.96 * se, 0), ymax = pmin(share + 1.96 * se, 1)),
+                position = position_dodge(width = 0.8), width = 0.2) +
+  geom_text(aes(label = pct(share), y = share + 1.96 * se),
+            position = position_dodge(width = 0.8), vjust = -0.5, size = 3.5) +
+  scale_y_continuous(labels = pct, limits = c(0, 1.05)) +
+  scale_fill_manual(values = party_cols) +
+  labs(title = "Share of House votes cast against the district majority",
+       x = NULL, y = NULL, fill = NULL) +
+  theme(legend.position = "top")
+
+p2
+save_plot(p2, "p2_party_by_year")
+```
+
+```{r}
+by_issue <- plot_df |>
+  group_by(issue) |>
+  summarise(share = mean(against_district), n = n())
+
+p3 <- ggplot(by_issue, aes(share, fct_reorder(issue, share))) +
+  geom_col(fill = "#5B6770", width = 0.6) +
+  scale_x_continuous(labels = pct) +
+  labs(title = "Votes against the district majority, by issue", x = NULL, y = NULL)
+
+p3
+save_plot(p3, "p3_by_issue")
+```
+
+```{r}
+by_bill <- plot_df |>
+  group_by(bill, party) |>
+  summarise(share = mean(against_district), n = n(), .groups = "drop")
+
+p3b <- ggplot(by_bill, aes(share, fct_reorder(bill, share), color = party)) +
+  geom_point(size = 3) +
+  scale_x_continuous(labels = pct, limits = c(0, 1)) +
+  scale_color_manual(values = party_cols) +
+  labs(title = "Votes against the district majority, by bill and party",
+       x = NULL, y = NULL, color = NULL)
+
+p3b
+save_plot(p3b, "p3b_by_bill", height = 9)
+```
+
+```{r}
+one_bill <- plot_df |>
+  filter(var == "CC21_350b") |>
+  mutate(vote = if_else(vote_yea == 1, "Voted yes", "Voted no"))
+
+p4 <- ggplot(one_bill, aes(support, party, color = vote)) +
+  annotate("rect", xmin = 0, xmax = 0.5, ymin = -Inf, ymax = Inf, fill = "grey95") +
+  geom_vline(xintercept = 0.5, linetype = "dashed", color = "grey50") +
+  geom_jitter(height = 0.25, width = 0, size = 2, alpha = 0.7) +
+  scale_x_continuous(labels = pct, limits = c(0, 1)) +
+  scale_color_manual(values = c("Voted yes" = "#2A8C6E", "Voted no" = "#B4632F")) +
+  labs(title = "American Rescue Plan: district support and each member's vote",
+       subtitle = "Each dot is a district; shaded area = district majority opposed",
+       x = "Estimated district support", y = NULL, color = NULL)
+
+p4
+save_plot(p4, "p4_arp")
+```
+
+```{r}
+bill_support <- plot_df |>
+  group_by(year, bill) |>
+  summarise(share_districts = mean(support > 0.5),
+            median_support  = median(support),
+            .groups = "drop")
+
+p6 <- ggplot(bill_support, aes(share_districts, fct_reorder(bill, share_districts))) +
+  geom_col(fill = "#2A8C6E", width = 0.6) +
+  geom_vline(xintercept = 0.5, linetype = "dashed", color = "grey50") +
+  scale_x_continuous(labels = pct, limits = c(0, 1)) +
+  labs(title = "Share of districts where most people supported the bill",
+       x = NULL, y = NULL)
+
+p6
+save_plot(p6, "p6_bill_support", height = 9)
+```
+
+## Q2 and Q3: Safe vs. competitive, urban vs. rural
+
+Seat type from the gap between Democratic and Republican identifiers in each district (all survey years).
+
+```{r}
+partisanship <- ces_geo |>
+  group_by(year, st, cd) |>
+  summarise(dem = weighted.mean(pid3 == "Democrat",   weight_cumulative),
+            rep = weighted.mean(pid3 == "Republican", weight_cumulative),
+            .groups = "drop") |>
+  mutate(lean = abs(dem - rep),
+         seat_type = case_when(lean < 0.10 ~ "Competitive (<10 pts)",
+                               lean < 0.20 ~ "Leaning (10–20 pts)",
+                               TRUE        ~ "Safe (20+ pts)"),
+         seat_type = factor(seat_type, levels = c("Competitive (<10 pts)",
+                                                  "Leaning (10–20 pts)",
+                                                  "Safe (20+ pts)")))
+
+votes_vs_district <- votes_vs_district |>
+  select(-any_of(c("lean", "seat_type", "dem", "rep"))) |>
+  left_join(select(partisanship, year, st, cd, dem, rep, lean, seat_type), by = c("year", "st", "cd"))
+
+count(votes_vs_district, year, seat_type)
+```
+
+Population density from the ACS and district land area (all survey years).
+
+```{r}
+get_acs_pop <- function(acs_year) {
+  raw <- request("https://api.census.gov/data") |>
+    req_url_path_append(acs_year, "acs", "acs5") |>
+    req_url_query(get   = "B01003_001E",
+                  `for` = "congressional district:*",
+                  `in`  = "state:*",
+                  key   = Sys.getenv("CENSUS_API_KEY")) |>
+    req_perform() |>
+    resp_body_json()
+  m <- do.call(rbind, lapply(raw[-1], unlist))
+  tibble(pop = as.numeric(m[, 1]), STATEFP = m[, 2], cd_code = m[, 3])
+}
+
+st_lookup <- distinct(tigris::fips_codes, state_code, state)
+
+get_density <- function(survey_year, acs_year, shape_year, cd_col) {
+  land <- congressional_districts(cb = TRUE, year = shape_year) |>
+    sf::st_drop_geometry() |>
+    transmute(STATEFP, cd_code = .data[[cd_col]], land_sqmi = ALAND / 2.59e6)
+
+  get_acs_pop(acs_year) |>
+    inner_join(land, by = c("STATEFP", "cd_code")) |>
+    left_join(st_lookup, by = c("STATEFP" = "state_code")) |>
+    transmute(year = survey_year, st = state,
+              district = if_else(as.numeric(cd_code) == 0, 1, as.numeric(cd_code)),
+              density = pop / land_sqmi)
+}
+
+density <- bind_rows(
+  get_density(2014, acs_year = 2013, shape_year = 2013, cd_col = "CD113FP"),
+  get_density(2016, acs_year = 2014, shape_year = 2014, cd_col = "CD114FP"),
+  get_density(2018, acs_year = 2016, shape_year = 2016, cd_col = "CD115FP"),
+  get_density(2021, acs_year = 2019, shape_year = 2020, cd_col = "CD116FP"),
+  get_density(2022, acs_year = 2019, shape_year = 2020, cd_col = "CD116FP")
+) |>
+  group_by(year) |>
+  mutate(area_type = factor(ntile(density, 3), labels = c("Rural", "Suburban", "Urban"))) |>
+  ungroup()
+
+votes_vs_district <- votes_vs_district |>
+  select(-any_of(c("density", "area_type"))) |>
+  left_join(density, by = c("year", "st", "district"))
+
+count(votes_vs_district, year, area_type)
+```
+
+```{r}
+rq3 <- votes_vs_district |>
+  filter(party %in% c("Democratic", "Republican"), !is.na(seat_type)) |>
+  mutate(bin_mid = (pmin(floor(support * 10), 9) + 0.5) / 10) |>
+  group_by(party, seat_type, bin_mid) |>
+  summarise(share_yes = mean(vote_yea), n = n(), .groups = "drop") |>
+  filter(n >= 10)
+
+rq3_curve <- ggplot(rq3, aes(bin_mid, share_yes, color = seat_type)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dotted", color = "grey60") +
+  geom_line(linewidth = 1) +
+  geom_point(aes(size = n)) +
+  facet_wrap(~ party) +
+  scale_x_continuous(labels = pct, limits = c(0, 1)) +
+  scale_y_continuous(labels = pct, limits = c(0, 1)) +
+  scale_size_area(max_size = 5, guide = "none") +
+  scale_color_manual(values = c("Competitive (<10 pts)" = "#2A8C6E",
+                                "Leaning (10–20 pts)"   = "#D9A441",
+                                "Safe (20+ pts)"        = "#5B6770")) +
+  labs(title = "Do members in competitive seats follow their district more closely?",
+       subtitle = "Dotted line = members vote yes exactly as often as their district supports the bill",
+       x = "Estimated district support for the bill", y = "Members voting yes", color = NULL) +
+  theme(legend.position = "top")
+
+rq3_curve
+save_plot(rq3_curve, "rq3_competitive", width = 10, height = 5.5)
+```
+
+```{r}
+seat <- votes_vs_district |>
+  filter(party %in% c("Democratic", "Republican"), !is.na(seat_type)) |>
+  group_by(seat_type, party) |>
+  summarise(share_against = mean(against_district), n = n(), .groups = "drop")
+
+rq3_plot <- ggplot(seat, aes(seat_type, share_against, fill = party)) +
+  geom_col(position = position_dodge(width = 0.75), width = 0.7) +
+  geom_text(aes(label = pct(share_against)),
+            position = position_dodge(width = 0.75), vjust = -0.5, size = 5) +
+  scale_y_continuous(labels = pct, limits = c(0, 1), expand = expansion(mult = c(0, 0.05))) +
+  scale_fill_manual(values = party_cols) +
+  labs(title = "How often members voted against their district, by seat type",
+       x = NULL, y = NULL, fill = NULL) +
+  theme_minimal(base_size = 15) +
+  theme(legend.position = "top", panel.grid.major.x = element_blank(),
+        plot.title.position = "plot")
+
+rq3_plot
+save_plot(rq3_plot, "rq3_seat_type", width = 10, height = 6)
+```
+
+```{r}
+area <- votes_vs_district |>
+  filter(party %in% c("Democratic", "Republican"), !is.na(area_type)) |>
+  group_by(year, area_type, party) |>
+  summarise(share_against = mean(against_district), n = n(), .groups = "drop")
+
+area_plot <- ggplot(area, aes(area_type, share_against, fill = party)) +
+  geom_col(position = position_dodge(width = 0.75), width = 0.7) +
+  geom_text(aes(label = pct(share_against)),
+            position = position_dodge(width = 0.75), vjust = -0.5, size = 4.5) +
+  facet_wrap(~ year) +
+  scale_y_continuous(labels = pct, limits = c(0, 1), expand = expansion(mult = c(0, 0.05))) +
+  scale_fill_manual(values = party_cols) +
+  labs(title = "How often members voted against their district, urban vs. rural",
+       x = NULL, y = NULL, fill = NULL) +
+  theme_minimal(base_size = 15) +
+  theme(legend.position = "top", panel.grid.major.x = element_blank(),
+        strip.text = element_text(size = 15, face = "bold"),
+        plot.title.position = "plot")
+
+area_plot
+save_plot(area_plot, "rq2_urban_rural_by_year", width = 12, height = 6)
+```
+
+## Q4: Why do members vote against their district?
+
+Each party's position on each bill = the side most of its members voted for. A member is "cross-pressured" when their party's position is the side their district majority opposed.
+
+```{r}
+party_positions <- clerk_votes |>
+  filter(party_clerk %in% c("D", "R")) |>
+  group_by(vote_year, rollnumber, party_clerk) |>
+  summarise(yea_share = mean(vote_yea), .groups = "drop") |>
+  pivot_wider(names_from = party_clerk, values_from = yea_share, names_prefix = "yea_") |>
+  mutate(party_line = (yea_D > 0.5) != (yea_R > 0.5))
+
+votes_vs_district <- votes_vs_district |>
+  select(-any_of(c("yea_D", "yea_R", "party_line"))) |>
+  left_join(party_positions, by = c("vote_year", "rollnumber")) |>
+  mutate(party_position_yea = if_else(party == "Democratic", yea_D > 0.5, yea_R > 0.5),
+         with_party         = vote_yea == party_position_yea,
+         cross_pressured    = party_position_yea != district_majority_yea)
+
+# How many votes against the district were votes with the party?
+votes_vs_district |>
+  filter(party %in% c("Democratic", "Republican"), against_district) |>
+  summarise(share_with_party = mean(with_party), n = n())
+```
+
+```{r}
+loyalty <- votes_vs_district |>
+  filter(party %in% c("Democratic", "Republican")) |>
+  group_by(year, party) |>
+  summarise(`With party, against district`  = mean(against_district & with_party),
+            `Broke with party and district` = mean(against_district & !with_party),
+            .groups = "drop") |>
+  pivot_longer(-c(year, party), names_to = "type", values_to = "share")
+
+p8 <- ggplot(loyalty, aes(factor(year), share, fill = type)) +
+  geom_col(width = 0.7) +
+  facet_wrap(~ party) +
+  scale_y_continuous(labels = pct, limits = c(0, 1)) +
+  scale_fill_manual(values = c("Broke with party and district" = "#D9A441",
+                               "With party, against district"  = "#5B6770")) +
+  labs(title = "Votes against the district, split by party loyalty",
+       x = NULL, y = NULL, fill = NULL) +
+  theme(legend.position = "top")
+
+p8
+save_plot(p8, "p8_party_loyalty")
+```
+
+Member ideology (DW-NOMINATE) and years of service from Voteview.
+
+```{r}
+voteview <- read_csv("https://voteview.com/static/data/out/members/HSall_members.csv") |>
+  filter(chamber == "House", !is.na(bioguide_id))
+
+service <- voteview |>
+  distinct(bioguide_id, congress) |>
+  arrange(bioguide_id, congress) |>
+  group_by(bioguide_id) |>
+  mutate(prior_terms = row_number() - 1) |>   # earlier Congresses served in the House
+  ungroup()
+
+member_vv <- voteview |>
+  distinct(congress, bioguide_id, .keep_all = TRUE) |>
+  select(cong = congress, bioguide_id, nominate_dim1) |>
+  left_join(rename(service, cong = congress), by = c("cong", "bioguide_id"))
+
+majority <- tibble(cong = 110:117,
+                   majority_party = c("Democratic", "Democratic", "Republican", "Republican",
+                                      "Republican", "Republican", "Democratic", "Democratic"))
+```
+
+Among cross-pressured votes, who breaks with the party to vote with the district? Linear probability model with year fixed effects; standard errors clustered by member and by bill.
+
+```{r}
+reg_df <- votes_vs_district |>
+  filter(party %in% c("Democratic", "Republican"), cross_pressured, !repeat_item) |>
+  left_join(member_vv, by = c("cong", "bioguide_id")) |>
+  left_join(majority,  by = "cong") |>
+  mutate(followed_district   = as.integer(!against_district),
+         district_opposition = if_else(party_position_yea, 1 - support, support) * 100, # % of district against party
+         own_party_adv       = if_else(party == "Democratic", dem - rep, rep - dem) * 100, # safe-seat measure
+         extremity           = abs(nominate_dim1),
+         freshman            = as.integer(prior_terms == 0),
+         in_majority         = as.integer(party == majority_party),
+         republican          = as.integer(party == "Republican"),
+         log_density         = log(density)) |>
+  drop_na(followed_district, district_opposition, own_party_adv, extremity,
+          prior_terms, log_density)
+
+m_why <- lm(followed_district ~ district_opposition + own_party_adv + extremity +
+              prior_terms + freshman + in_majority + republican + log_density + factor(year),
+            data = reg_df)
+
+X  <- model.matrix(m_why)
+e  <- resid(m_why)
+cl <- reg_df$bioguide_id[as.integer(rownames(model.frame(m_why)))]
+
+n <- nrow(X); k <- ncol(X); G <- length(unique(cl))
+bread <- solve(crossprod(X))
+meat  <- crossprod(rowsum(X * e, cl))
+V     <- (G / (G - 1)) * ((n - 1) / (n - k)) * bread %*% meat %*% bread
+
+why_results <- tibble(term     = colnames(X),
+                      estimate = coef(m_why),
+                      se       = sqrt(diag(V))) |>
+  mutate(t = estimate / se,
+         p = 2 * pt(-abs(t), df = G - 1))
+
+why_results
+nobs(m_why)
+```
+
+### Maps (interactive, saved as HTML)
+
+Votes against the district are grouped into categories, so the legend only shows values the map can take.
+
+```{r}
+# 1. Members' votes, with party filled in from the Clerk when missing 
+member_votes <- clerk_votes |>
+  inner_join(select(xw, year, var, bill, cong, vote_year, rollnumber, issue),
+             by = c("vote_year", "rollnumber"), relationship = "many-to-many") |>
+  left_join(members, by = c("cong", "bioguide_id")) |>
+  mutate(party = coalesce(party, case_when(party_clerk == "D" ~ "Democratic",
+                                           party_clerk == "R" ~ "Republican",
+                                           party_clerk == "I" ~ "Independent")))
+
+# 2. Compare votes to the district 
+votes_vs_district <- district_opinion |>
+  mutate(district = as.numeric(str_extract(cd, "\\d+$"))) |>
+  inner_join(member_votes |>
+               mutate(district = as.numeric(district),
+                      district = if_else(is.na(district) | district == 0, 1, district)),
+             by = c("year", "var", "st" = "state", "district")) |>
+  mutate(district_majority_yea = support > 0.5,
+         against_district      = vote_yea != district_majority_yea,
+         clear_majority        = lower > 0.5 | upper < 0.5,
+         repeat_item           = year == 2022 & var %in% c("CC22_350a", "CC22_350b")) |>
+  #3. Seat type, density, and party positions
+left_join(select(partisanship, year, st, cd, dem, rep, lean, seat_type),
+          by = c("year", "st", "cd")) |>
+  left_join(density, by = c("year", "st", "district")) |>
+  left_join(party_positions, by = c("vote_year", "rollnumber")) |>
+  mutate(party_position_yea = if_else(party == "Democratic", yea_D > 0.5, yea_R > 0.5),
+         with_party         = vote_yea == party_position_yea,
+         cross_pressured    = party_position_yea != district_majority_yea)
+
+count(votes_vs_district, year, party)   # check: no NA rows
+plot_df <- votes_vs_district |> filter(party %in% c("Democratic", "Republican"))
+
+# Map func
+st_lookup    <- distinct(tigris::fips_codes, state_code, state)
+share_levels <- c("None", "1-33%", "34-66%", "67-100%")
+pal <- colorFactor(c("#F1F1F1", "#F2C6A8", "#D9804F", "#A2411D"), levels = share_levels)
+
+party_levels <- c("Democratic", "Republican", "Other / unknown")
+party_pal    <- colorFactor(c("#2E6FBA", "#C8413B", "#8A8A8A"), levels = party_levels)
+
+district_shapes <- function(shape_year, cd_col) {
+  congressional_districts(cb = TRUE, year = shape_year) |>
+    sf::st_transform(4326) |>                      # coordinates leaflet expects
+    left_join(st_lookup, by = c("STATEFP" = "state_code")) |>
+    mutate(district = as.numeric(.data[[cd_col]]),
+           district = if_else(district == 0, 1, district))
+}
+
+make_vote_map <- function(survey_year, shape_year, cd_col) {
+  map_df <- votes_vs_district |>
+    filter(year == survey_year) |>
+    group_by(st, district) |>
+    summarise(member = first(name), party = first(party),
+              bills = n(), against = sum(against_district),
+              share = against / bills, .groups = "drop") |>
+    mutate(share_cat = cut(share, breaks = c(-Inf, 0, 1/3, 2/3, 1), labels = share_levels))
+  
+  map_sf <- district_shapes(shape_year, cd_col) |>
+    inner_join(map_df, by = c("state" = "st", "district"))
+  
+  leaflet(map_sf) |>
+    addProviderTiles("Esri.WorldGrayCanvas") |>
+    setView(lng = -96, lat = 38, zoom = 4) |>
+    addPolygons(fillColor = ~pal(share_cat), fillOpacity = 0.8,
+                color = "white", weight = 0.5,
+                highlightOptions = highlightOptions(weight = 2, color = "#333"),
+                label = ~paste0(state, "-", district, ": ", member, " (", party, ") — ",
+                                against, " of ", bills, " votes against district")) |>
+    addLegend(pal = pal, values = ~share_cat,
+              title = paste0("Votes against<br>district (", survey_year, ")"))
+}
+
+party_map <- function(survey_year, shape_year, cd_col) {
+  map_df <- votes_vs_district |>
+    filter(year == survey_year) |>
+    group_by(st, district) |>
+    summarise(member = first(name), party = first(party), .groups = "drop") |>
+    mutate(party_group = factor(if_else(party %in% c("Democratic", "Republican"),
+                                        party, "Other / unknown"),
+                                levels = party_levels))
+  
+  map_sf <- district_shapes(shape_year, cd_col) |>
+    inner_join(map_df, by = c("state" = "st", "district"))
+  
+  leaflet(map_sf) |>
+    addProviderTiles("Esri.WorldGrayCanvas") |>
+    setView(lng = -96, lat = 38, zoom = 4) |>
+    addPolygons(fillColor = ~party_pal(party_group), fillOpacity = 0.8,
+                color = "white", weight = 0.5,
+                highlightOptions = highlightOptions(weight = 2, color = "#333"),
+                label = ~paste0(state, "-", district, ": ", member, " (", party, ")")) |>
+    addLegend(pal = party_pal, values = ~party_group,
+              title = paste0("Party of member (", survey_year, ")"))
+}
+#Maps
+make_vote_map(2014, 2013, "CD113FP")
+party_map(2014, 2013, "CD113FP")
+
+make_vote_map(2016, 2014, "CD114FP")
+party_map(2016, 2014, "CD114FP")
+
+make_vote_map(2018, 2016, "CD115FP")
+party_map(2018, 2016, "CD115FP")
+
+make_vote_map(2021, 2020, "CD116FP")
+party_map(2021, 2020, "CD116FP")
+
+make_vote_map(2022, 2020, "CD116FP")
+party_map(2022, 2020, "CD116FP")
+```
+
+```{r}
+write_csv(votes_vs_district, "votes_vs_district.csv")
+write_csv(why_results, "why_results.csv")
+```
